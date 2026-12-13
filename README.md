@@ -64,7 +64,7 @@ Persistent settings live at `config/stereoscopic.cfg` (standard Forge config for
 ## Screenshot and demo
 
 <!-- TODO ![StereoCraft in SBS mode](docs/screenshot.png)  -->
-
+<img width="960" height="263" alt="2026-12-12_10 18 45" src="https://github.com/user-attachments/assets/ea47aec8-d143-4e37-aeb7-80fa41868a90" />
 <!-- TODO: add a short clip, e.g. docs/demo.gif or a video link: GTNH 2.9.2 base with a shaderpack, SBS_FULL -->
 
 ## What's next
