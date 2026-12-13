@@ -4,13 +4,24 @@ Side-by-side (SBS) stereoscopic 3D rendering for Minecraft **1.7.10** on the [An
 
 This is the 1.7.10 sibling of the [Fabric 1.21.11 StereoCraft mod](https://github.com/MitchellMarx/Stereoscopic) — same features, ported to Angelica's renderer and Forge 1.7.10.
 
+# About this fork
+
+StereoCraft was created by Mitchell Samora, who wrote the stereo renderer, the per-eye framebuffer design, the async cursor and the self-tests. This fork keeps it working on the current GTNH release. My changes:
+
+- **Angelica 2.2.46 port (GTNH 2.9.2):** Angelica split its GL state manager and changed how shader matrix uniforms rotate between frames, which crashed world load with a shaderpack. I retargeted the affected mixins and mirrored the new per-frame matrix logic with per-eye slots.
+- **Black right eye under shaders:** Angelica 2.2 added a shader "parity flip" that alternates framebuffer sets. Those odd framebuffers were never remapped per eye, so the right eye rendered into the left eye's bank. I turn parity flip off at pipeline construction so Iris uses the copy path the mod already remaps.
+- **Right eye depth textures** (`angelica-sdlgpu` branch): the right eye was sampling the left eye's depth textures.
+- **Linux cursor noise:** the Windows-only cursor code no longer throws a stack trace on Linux; it logs one line and stays off.
+
+I am developing this fork with `SBS_FULL` on a VITURE Luma Ultra with GTNH 2.9.2 on Fedora Linux (Nobara).
+
 ## Requirements
 
 - Minecraft **1.7.10**
 - Forge **10.13.4.1614** or later
 - Java **17** (via Angelica's `lwjgl3ify` + `jvmDowngrader` chain — same JVM GTNH uses)
-- [Angelica](https://github.com/GTNewHorizons/Angelica) **`[2.1,2.2)`** (hard dependency — bundles Sodium, Embeddium, and Iris)
-- [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) **0.9.52** or later
+- [Angelica](https://github.com/GTNewHorizons/Angelica) **2.2.46** (the version in GTNH 2.9.2; hard dependency, bundles Sodium, Embeddium and Iris). Other 2.2.x builds may work but aren't tested.
+- [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) **0.9.68** or later
 
 ## Optional
 
@@ -20,7 +31,7 @@ This is the 1.7.10 sibling of the [Fabric 1.21.11 StereoCraft mod](https://githu
 ## Installation
 
 1. Install Forge 10.13.4.1614+ for Minecraft 1.7.10 (use a launcher that supports Java 17 — e.g. PrismLauncher with the GTNH meta).
-2. Install [Angelica](https://github.com/GTNewHorizons/Angelica) `[2.1,2.2)` and [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) `0.9.52+` into your `mods/` folder.
+2. Install [Angelica](https://github.com/GTNewHorizons/Angelica) `2.2.46` and [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) `0.9.68+` into your `mods/` folder. A GTNH 2.9.2 instance already has both.
 3. Grab `stereoscopic-vX.Y.Z.jar` from the [GitHub releases](../../releases) page and drop it into `mods/`.
 4. Launch the game.
 
@@ -45,14 +56,20 @@ Persistent settings live at `config/stereoscopic.cfg` (standard Forge config for
 
 ## Known limitations
 
-- **Async cursor presents Windows-only**: the cursor-mirroring feature that keeps the OS cursor smooth at low FPS uses Win32 cursor APIs. On Linux/macOS the cursor will only appear in one eye while a screen (inventory, chat, options) is open.
+- **Async cursor presents Windows-only**: the cursor-mirroring feature that keeps the OS cursor smooth at low FPS uses Win32 cursor APIs. On Linux/macOS it switches itself off (one log line at startup), and the cursor will only appear in one eye while a screen (inventory, chat, options) is open.
 - **NEI overlay**: works, but extra-large item tooltips may slightly clip at the eye-half boundary because NEI's overlay uses display-pixel coords.
 - **Iris pipeline first-frame rebuild**: on world load, Iris loads its pipeline once before our stereo state is published. We auto-trigger a rebuild on the first stereo-active frame — you may see a one-frame flash.
 - **Sodium chunk visibility cull**: BFS skipped on the second eye (chunks visible to one eye are visible to the other at typical IPD). At extreme IPD / convergence settings near a chunk boundary you might see a missing-chunk artifact for one frame.
 
-## Screenshot
+## Screenshot and demo
 
-![StereoCraft in SBS mode](docs/screenshot.png)
+<!-- TODO ![StereoCraft in SBS mode](docs/screenshot.png)  -->
+
+<!-- TODO: add a short clip, e.g. docs/demo.gif or a video link: GTNH 2.9.2 base with a shaderpack, SBS_FULL -->
+
+## What's next
+
+An anchored big-screen mode for 6DoF glasses: the game sits on a virtual screen fixed in the room while the HUD stays locked to your view.
 
 ## License
 
