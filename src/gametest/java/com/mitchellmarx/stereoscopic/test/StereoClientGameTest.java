@@ -296,12 +296,12 @@ public class StereoClientGameTest implements FabricClientGameTest {
         float ipd = 1f;
         // DH swaps vanilla clouds for its own; the bug is in vanilla's.
         lodRendering(context, "dh", false);
-        context.runOnClient(mc -> mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY));
+        context.runOnClient(mc -> StereoTestCompat.setVanillaClouds(mc, true));
         set(context, StereoMode.SBS_HALF, ipd, 0f, false); // mode changes wait for the markers: switch while facing them
         server.runCommand("tick freeze");
         context.waitTicks(5);
         // CloudRenderer.prepare: cloudX = camX + (gameTime + partialTick) * 0.03, cells of 12.
-        double drift = context.computeOnClient(mc -> (mc.level.getGameTime() + 0.5) * 0.03);
+        double drift = context.computeOnClient(mc -> (StereoTestCompat.gameTime(mc) + 0.5) * 0.03);
         double x = 12 * Math.round(drift / 12) - drift; // camera on a cell edge, eyes at x ± ipd/2
         server.runCommand(String.format(java.util.Locale.ROOT, "tp @p %.4f -60 0.5 0 -70", x));
         context.waitTicks(10);
@@ -327,7 +327,7 @@ public class StereoClientGameTest implements FabricClientGameTest {
         if (frames == 0) fail("clouds: UBO probe saw no stereo frames");
         else if (shared > 0) fail("clouds: RIGHT eye overwrote the LEFT eye's cloud UBO slot in " + shared + " of " + frames + " frames");
         server.runCommand("tick unfreeze");
-        context.runOnClient(mc -> mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF));
+        context.runOnClient(mc -> StereoTestCompat.setVanillaClouds(mc, false));
         lodRendering(context, "dh", true);
         server.runCommand("tp @p 0.5 -60 0.5 0 10");
         context.waitTicks(10);
