@@ -397,9 +397,9 @@ public class StereoClientGameTest implements FabricClientGameTest {
         }
         // Still missing: record it, then see whether a tiny camera turn (a
         // player moving the mouse) brings it back, so the later shots stay valid.
-        server.runCommand("tp @p ~ ~ ~ ~0.5 ~");
+        server.runCommand("execute as @p at @s run tp @s ~ ~ ~ ~0.5 ~");
         context.waitTicks(10);
-        server.runCommand("tp @p ~ ~ ~ ~-0.5 ~");
+        server.runCommand("execute as @p at @s run tp @s ~ ~ ~ ~-0.5 ~");
         context.waitTicks(20);
         boolean back = vanillaDrawn(context, mode);
         fail(String.format("vanilla world (terrain + entities) not drawn ~12 s after switching to %s; %s",
@@ -415,20 +415,20 @@ public class StereoClientGameTest implements FabricClientGameTest {
     /**
      * LOD mods keep refining detail after (re)loading; a pillar whose LOD
      * changes between the shots of one check reads as a disparity error. Wait
-     * (mono, up to ~16 s) until every LOD pillar's bounding box is identical
-     * in two consecutive shots.
+     * (mono, up to ~2 min) until every LOD pillar is drawn and its bounding box
+     * is identical in two consecutive shots.
      */
     private void awaitLodSettled(ClientGameTestContext context, String mod) {
         set(context, StereoMode.OFF, IPD, CONV, false);
         String prev = null;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 40; i++) {
             Shot s = capture(context, mod + "_settle");
             StringBuilder sb = new StringBuilder();
             for (Marker m : TERRAIN) {
                 StereoMetrics.Blob b = s.whole().get(m);
                 sb.append(b == null ? "-" : b.minX() + "," + b.maxX() + "," + b.minY() + "," + b.maxY()).append(';');
             }
-            if (sb.toString().equals(prev)) return;
+            if (sb.toString().equals(prev) && !sb.toString().contains("-")) return;
             prev = sb.toString();
             context.waitTicks(40);
         }

@@ -68,11 +68,8 @@ import org.spongepowered.asm.mixin.injection.At;
  * {@link StereoState#isInWorldPass()} so non-stereo and out-of-frame calls
  * pass through unchanged.
  *
- * <p>Complementary to {@link MixinIrisLodRenderProgram}, which shears the
- * {@code iris_ProjectionMatrix} arg passed to the LOD program's
- * {@code fillUniformData} — that handles the case where a pack's DH terrain
- * shader reads {@code iris_ProjectionMatrix} instead of {@code dhProjection}.
- * Both mixins target separate uniforms; no double-shear.
+ * <p>Iris 1.12 rewrites {@code iris_ProjectionMatrix} in DH programs to
+ * {@code dhProjection}, so this also covers DH terrain itself.
  */
 @Mixin(value = DHCompat.class, remap = false)
 public abstract class MixinDHCompat {

@@ -4,17 +4,16 @@
   "package": "com.mitchellmarx.stereoscopic.mixin.iris",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "MixinGlFramebuffer",
+    "MixinRenderTarget",
     "MixinRenderTargets",
     "MixinCameraUniforms",
     "MixinMatrixUniforms",
     "MixinDHCompat",
-    "MixinIrisLodRenderProgram",
+    "MixinDHCompatInternal",
     "MixinFinalPassRenderer",
     "MixinIrisRenderingPipeline",
     "MixinShadowRenderer",
-    "MixinProgramUniforms",
-    "MixinIrisRenderSystem"
+    "MixinUniformValues"
   ],
   "mixins": [],
   "injectors": { "defaultRequire": 0 }

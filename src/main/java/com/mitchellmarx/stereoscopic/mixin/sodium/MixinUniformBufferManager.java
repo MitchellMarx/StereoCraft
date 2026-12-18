@@ -3,6 +3,7 @@ package com.mitchellmarx.stereoscopic.mixin.sodium;
 import com.mitchellmarx.stereoscopic.core.StereoState;
 import net.caffeinemc.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import net.caffeinemc.mods.sodium.client.render.chunk.UniformBufferManager;
+import net.caffeinemc.mods.sodium.client.render.viewport.CameraTransform;
 import net.caffeinemc.mods.sodium.client.util.FogParameters;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -36,7 +37,7 @@ public abstract class MixinUniformBufferManager {
     @Unique private StereoState.Eye stereoscopic$uploadedFor = StereoState.Eye.MONO;
 
     @Inject(method = "update", at = @At("HEAD"))
-    private void stereoscopic$reuploadPerEye(ChunkRenderMatrices matrices, FogParameters fog, CallbackInfo ci) {
+    private void stereoscopic$reuploadPerEye(ChunkRenderMatrices matrices, FogParameters fog, CameraTransform camera, CallbackInfo ci) {
         StereoState s = StereoState.INSTANCE;
         StereoState.Eye eye = s.isActive() ? s.getCurrentEye() : StereoState.Eye.MONO;
         if (eye != stereoscopic$uploadedFor) {

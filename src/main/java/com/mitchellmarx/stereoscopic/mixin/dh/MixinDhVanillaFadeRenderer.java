@@ -2,7 +2,7 @@ package com.mitchellmarx.stereoscopic.mixin.dh;
 
 import com.seibel.distanthorizons.common.render.openGl.postProcessing.fade.GlVanillaFadeRenderer;
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftRenderWrapper;
-import com.seibel.distanthorizons.core.render.RenderParams;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL45C;
 import org.spongepowered.asm.mixin.Mixin;
@@ -28,7 +28,7 @@ public abstract class MixinDhVanillaFadeRenderer {
     @Shadow private int fadeFramebuffer;
 
     @Inject(method = "render", at = @At("HEAD"))
-    private void stereoscopic$attachCurrentColorTarget(RenderParams params, CallbackInfo ci) {
+    private void stereoscopic$attachCurrentColorTarget(DhApiRenderParam params, CallbackInfo ci) {
         MinecraftRenderWrapper mc = MinecraftRenderWrapper.INSTANCE;
         if (fadeFramebuffer == -1 || mc.mcRendersToFrameBuffer()) return; // fade FB owns its texture then
         int color = mc.getGlColorTextureId();

@@ -1,14 +1,9 @@
 package com.mitchellmarx.stereoscopic.mixin.iris;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mitchellmarx.stereoscopic.Stereoscopic;
 import com.mitchellmarx.stereoscopic.compat.iris.PerEyeRenderTargetHooks;
 import com.mitchellmarx.stereoscopic.core.StereoState;
 import com.mitchellmarx.stereoscopic.render.PerEyeRenderer;
-import com.mojang.renderpearl.api.commands.CommandEncoder;
-import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.textures.GpuTexture;
@@ -16,23 +11,21 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.irisshaders.iris.pipeline.FinalPassRenderer;
 import net.minecraft.client.Minecraft;
-import org.joml.Vector4fc;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArgs;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
-import java.util.Optional;
-import java.util.function.Supplier;
+import java.util.List;
+
 
 /**
  * Per-eye final-pass blit via Iris-internal scratch GpuTexture (Angelica step 7
- * port). Substituting the createRenderPass view sends Iris's final.fsh writes
+ * port). Substituting the final program's draw target sends Iris's final.fsh writes
  * into our scratch at full bank dims; we then {@code glBlitFramebuffer} scratch
  * into the destination.
  *
@@ -112,30 +105,22 @@ public abstract class MixinFinalPassRenderer {
         return 0;
     }
 
-    // MC 26.2: createRenderPass's clear-color param changed OptionalInt ->
-    // Optional<Vector4fc>. A stale descriptor here fails @At validation and
-    // silently disables EVERY injector in this class (see
-    // feedback_mixin_validation_kills_all_injects).
-    @WrapOperation(
+    // Iris 1.12: the final (or fallback) program draws into
+    // List.of(main.getColorTextureView()); there is no direct
+    // createRenderPass call or no-final.fsh copy path any more.
+    @ModifyArg(
         method = "renderFinalPass",
         at = @At(value = "INVOKE",
-                 target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Ljava/util/Optional;)Lcom/mojang/renderpearl/api/commands/RenderPass;",
-                 remap = false)
+                 target = "Lnet/irisshaders/iris/pipeline/programs/CompositeProgram;draw(Ljava/util/List;Lnet/irisshaders/iris/gl/framebuffer/ViewportData;JJ)V",
+                 remap = false),
+        index = 0
     )
-    private RenderPass stereoscopic$substituteRenderPassView(CommandEncoder receiver,
-                                                              Supplier<String> nameSupplier,
-                                                              GpuTextureView view,
-                                                              Optional<Vector4fc> clearColor,
-                                                              Operation<RenderPass> original) {
-        if (!stereoscopic$eyeActive()) {
-            return original.call(receiver, nameSupplier, view, clearColor);
-        }
-        int fbW = view.getWidth(0);
-        int fbH = view.getHeight(0);
-        stereoscopic$ensureScratch(fbW, fbH);
-        RenderPass pass = original.call(receiver, nameSupplier, stereoscopic$scratchView, clearColor);
+    private List<GpuTextureView> stereoscopic$substituteDrawTarget(List<GpuTextureView> targets) {
+        if (!stereoscopic$eyeActive() || targets.size() != 1) return targets;
+        GpuTextureView view = targets.get(0);
+        stereoscopic$ensureScratch(view.getWidth(0), view.getHeight(0));
         stereoscopic$pendingBlit = true;
-        return pass;
+        return List.of(stereoscopic$scratchView);
     }
 
     @Inject(method = "renderFinalPass", at = @At("RETURN"))
@@ -196,83 +181,6 @@ public abstract class MixinFinalPassRenderer {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevRead);
             GL30.glDeleteFramebuffers(drawFbo);
         }
-    }
-
-    /**
-     * Remap the ALT→MAIN swap-pass target texture per active eye.
-     *
-     * <p>{@code FinalPassRenderer$SwapPass.targetTexture} is captured at pipeline
-     * construction as LEFT-bank MAIN of the swap slot and never updated when the
-     * active eye changes. The corresponding {@code from} framebuffer's color
-     * attachment IS rebound per eye by {@link MixinRenderTargets#stereoscopic$setActiveEye}
-     * because {@code from} lives in {@code ownedFramebuffers}, but
-     * {@code targetTexture} is a raw int field outside that machinery.
-     *
-     * <p>The bug this causes: composite0 writes ALT of colortex7 each eye iter
-     * (per the BufferFlipper layout for slots with no prior writers). At end of
-     * each eye's {@code finalPass}, Iris runs the swap loop:
-     * <ul>
-     *   <li>Bind {@code from} framebuffer (its color attachment IS active-eye's
-     *       ALT after our per-eye rebind).</li>
-     *   <li>Bind {@code targetTexture} — captured LEFT-bank MAIN, NOT updated.</li>
-     *   <li>{@code glCopyTexSubImage2D} copies from-fb-ALT into bound 2D tex.</li>
-     * </ul>
-     *
-     * <p>In LEFT iter: copies LEFT-ALT → LEFT-MAIN ✓
-     * <br>In RIGHT iter: copies RIGHT-ALT → LEFT-MAIN ✗
-     *
-     * <p>End result: LEFT-MAIN ends up holding RIGHT eye's previous-frame
-     * reflection (RIGHT iter runs after LEFT and overwrites). RIGHT-MAIN never
-     * gets written. Next frame, composite0's PBR_REFLECTIONS temporal block
-     * (Complementary composite.glsl:184) reads {@code colortex7} MAIN as
-     * {@code prevRef}: LEFT eye samples RIGHT's stale reflection (wrong eye),
-     * RIGHT eye samples zeros. The {@code prevValid} heuristic weights {@code mix}
-     * heavily toward {@code prevRef} when stationary, producing visible per-eye
-     * misalignment that resolves only on camera turn (when {@code pixelMovement}
-     * drops {@code prevValid} and the mix swings to current-frame ray-march).
-     *
-     * <p>Hooks the {@code GETFIELD SwapPass.targetTexture} instruction inside
-     * {@code renderFinalPass}'s swap loop via {@code @ModifyExpressionValue}.
-     * The field is read exactly once per swap-pass iteration (right before the
-     * {@code _bindTexture} call), so this fires once per slot per eye iter.
-     * Same fix automatically covers {@code colortex2} (composite6 TAA history)
-     * — any non-cleared slot with a SwapPass gets remapped.
-     */
-    @ModifyExpressionValue(
-        method = "renderFinalPass",
-        at = @At(value = "FIELD",
-                 target = "Lnet/irisshaders/iris/pipeline/FinalPassRenderer$SwapPass;targetTexture:I",
-                 opcode = org.objectweb.asm.Opcodes.GETFIELD)
-    )
-    private int stereoscopic$remapSwapTargetTexture(int targetTextureId) {
-        if (!stereoscopic$eyeActive()) return targetTextureId;
-        return PerEyeRenderTargetHooks.resolveActiveEyeTexId(targetTextureId);
-    }
-
-    /**
-     * Path B — no shader-pack final.fsh; Iris does a direct
-     * {@code copyTexSubImage2D(baseline -> main color tex)}. With outer scratch
-     * active the destination is outer scratch's color (substituted by
-     * MixinMinecraftClient); pass through full-window so the outer wrap squishes
-     * to the eye-half. Without outer scratch, remap to the eye-rect.
-     */
-    @ModifyArgs(
-        method = "renderFinalPass",
-        at = @At(value = "INVOKE",
-                 target = "Lnet/irisshaders/iris/gl/IrisRenderSystem;copyTexSubImage2D(IIIIIIIII)V",
-                 remap = false)
-    )
-    private void stereoscopic$perEyeCopy(Args args) {
-        if (!stereoscopic$eyeActive()) return;
-        if (PerEyeRenderer.isScratchFbActive()) return;
-        StereoState s = StereoState.INSTANCE;
-        int x = s.getEyeVpX();
-        int w = s.getEyeVpW();
-        int h = s.getEyeVpH();
-        args.set(3, x);
-        args.set(5, x);
-        args.set(7, w);
-        args.set(8, h);
     }
 
     @Unique

@@ -2,16 +2,17 @@ package com.mitchellmarx.stereoscopic.mixin.iris;
 
 import com.mitchellmarx.stereoscopic.Stereoscopic;
 import com.mitchellmarx.stereoscopic.compat.iris.PerEyeRenderTargetHooks;
-import com.mitchellmarx.stereoscopic.compat.voxy.VoxyEyeRebindHooks;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.textures.GpuTexture;
-import it.unimi.dsi.fastutil.ints.Int2IntMap;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
-import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.irisshaders.iris.gl.texture.DepthBufferFormat;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.shaderpack.properties.PackRenderTargetDirectives;
+import net.irisshaders.iris.targets.RenderFramebuffer;
 import net.irisshaders.iris.targets.RenderTarget;
 import net.irisshaders.iris.targets.RenderTargets;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
@@ -25,18 +26,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.List;
-import java.util.Map;
-
 /**
- * Per-eye Iris {@link RenderTargets}. For each colortex slot we maintain a
- * sibling {@link RenderTarget}; for each Iris-owned intermediate depth texture
- * ({@code noTranslucents}, {@code noHand}) we maintain a sibling
- * {@link GpuTexture}. On eye switch we walk every Iris-owned
- * {@link GlFramebuffer} and rebind color attachments to the active eye's
- * texture IDs (via {@code addColorAttachment} → {@code glFramebufferTexture2D}
- * directly, DSA-style; no bind needed) and swap the depth fields to the
- * active eye's depth sibling.
+ * Per-eye Iris {@link RenderTargets}. Each colortex {@link RenderTarget} holds
+ * a RIGHT-eye texture set ({@link MixinRenderTarget}) that an eye switch swaps
+ * in; for each Iris-owned intermediate depth texture ({@code noTranslucents},
+ * {@code noHand}) we maintain a sibling {@link GpuTexture} and swap the field
+ * and its destination framebuffer's depth attachment.
  *
  * <p>Allocation failure downgrades to single-bank operation; the mixin config
  * also sets {@code required: false} as a final safety net.
@@ -45,11 +40,8 @@ import java.util.Map;
 public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeAwareRenderTargets {
 
     @Shadow @Final private RenderTarget[] targets;
-    @Shadow @Final private Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> targetSettingsMap;
-    @Shadow @Final private PackDirectives packDirectives;
-    @Shadow @Final private List<GlFramebuffer> ownedFramebuffers;
-    @Shadow @Final private GlFramebuffer noTranslucentsDestFb;
-    @Shadow @Final private GlFramebuffer noHandDestFb;
+    @Shadow @Final private RenderFramebuffer noTranslucentsDestFb;
+    @Shadow @Final private RenderFramebuffer noHandDestFb;
     @Shadow private GpuTexture noTranslucents;
     @Shadow private GpuTexture noHand;
     @Shadow private GpuTexture currentDepthTexture;
@@ -58,37 +50,31 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
     @Shadow private int cachedHeight;
     @Shadow private int cachedDepthBufferVersion;
 
-    @Unique private RenderTarget[] stereoscopic$rightTargets;
     // Originals stay tracked so Iris's destroy/resize calls hit the LEFT-bank
     // texture regardless of which eye was active when the lifecycle fired.
     @Unique private GpuTexture stereoscopic$leftNoTranslucents;
     @Unique private GpuTexture stereoscopic$leftNoHand;
     @Unique private GpuTexture stereoscopic$rightNoTranslucents;
     @Unique private GpuTexture stereoscopic$rightNoHand;
-    @Unique private Int2IntMap stereoscopic$reverseMap; // texId -> (slot<<1 | mainOrAlt)
     @Unique private int stereoscopic$activeEye = 0;
     @Unique private boolean stereoscopic$enabled = false;
-    // Snapshot of the eye state on resizeIfNeeded entry, restored in RETURN.
-    @Unique private int stereoscopic$resizeSavedEye = 0;
+    // Whether the depth fields were on RIGHT at resizeIfNeeded entry.
     @Unique private boolean stereoscopic$resizeFieldWasOnRight = false;
+    // Main depth texture bound before the current resizeIfNeeded body ran.
+    @Unique private GpuTexture stereoscopic$depthBeforeResize;
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void stereoscopic$allocSiblingBank(int width, int height, GpuTexture depthTexture,
                                                 int depthBufferVersion,
                                                 DepthBufferFormat depthFormat,
-                                                Map<Integer, PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
+                                                Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
                                                 PackDirectives packDirectives, CallbackInfo ci) {
         if (PerEyeRenderTargetHooks.wantedEyeCount() != 2) return;
         try {
-            stereoscopic$rightTargets = new RenderTarget[targets.length];
-            stereoscopic$reverseMap = new Int2IntOpenHashMap();
-            stereoscopic$reverseMap.defaultReturnValue(-1);
-
             // Iris's ctor calls createFramebufferWritingToMain({0}) before our
             // RETURN inject, which populates targets[0] via getOrCreate(0).
-            // Mirror any slots already allocated by then.
-            for (int i = 0; i < targets.length; i++) {
-                if (targets[i] != null) stereoscopic$mirrorSlot(i);
+            for (RenderTarget rt : targets) {
+                if (rt != null) ((PerEyeRenderTargetHooks.EyeAwareRenderTarget) rt).stereoscopic$allocRight();
             }
 
             stereoscopic$leftNoTranslucents = noTranslucents;
@@ -104,65 +90,17 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
         }
     }
 
-    // Primary bank slots populate lazily on first getOrCreate; mirror after
-    // create() so the two stay in lockstep.
+    // Colortex slots populate lazily on first getOrCreate; give each its
+    // RIGHT set on creation, on the eye currently being rendered.
     @Inject(method = "create", at = @At("RETURN"))
     private void stereoscopic$mirrorCreate(int index, CallbackInfo ci) {
         if (!stereoscopic$enabled) return;
-        if (index < 0 || index >= stereoscopic$rightTargets.length) return;
         try {
-            stereoscopic$mirrorSlot(index);
+            PerEyeRenderTargetHooks.EyeAwareRenderTarget rt = (PerEyeRenderTargetHooks.EyeAwareRenderTarget) targets[index];
+            rt.stereoscopic$allocRight();
+            rt.stereoscopic$useEye(stereoscopic$activeEye);
         } catch (Throwable t) {
             Stereoscopic.LOG.warn("Stereoscopic: mirror of colortex {} failed; eye sync may be wrong on RIGHT eye", index, t);
-        }
-    }
-
-    @Unique
-    private void stereoscopic$mirrorSlot(int i) {
-        if (stereoscopic$rightTargets[i] != null) return;
-        PackRenderTargetDirectives.RenderTargetSettings settings = targetSettingsMap.get(i);
-        if (settings == null || targets[i] == null) return;
-        Vector2i dim = packDirectives.getTextureScaleOverride(i, cachedWidth, cachedHeight);
-        RenderTarget mirror = RenderTarget.builder()
-            .setDimensions(dim.x, dim.y)
-            .setName("colortex" + i + "_stereo_R")
-            .setInternalFormat(settings.getInternalFormat())
-            .setPixelFormat(settings.getInternalFormat().getPixelFormat())
-            .build();
-        stereoscopic$rightTargets[i] = mirror;
-        // Fresh GL textures have UNDEFINED contents, and Iris's full-clear
-        // pass runs against whichever bank the FBs point at when it fires
-        // (on resize: once, mid-LEFT-eye) — a never-cleared RIGHT-bank
-        // temporal buffer (TAA history, cloud accumulation) feeds garbage
-        // into the pack's temporal blend forever. Clear both textures now.
-        stereoscopic$clearTexture(mirror.getMainTexture());
-        stereoscopic$clearTexture(mirror.getAltTexture());
-        int packed = i << 1;
-        stereoscopic$reverseMap.put(targets[i].getMainTexture(), packed);
-        stereoscopic$reverseMap.put(targets[i].getAltTexture(),  packed | 1);
-        stereoscopic$reverseMap.put(mirror.getMainTexture(),     packed);
-        stereoscopic$reverseMap.put(mirror.getAltTexture(),      packed | 1);
-    }
-
-    @Unique
-    private static void stereoscopic$clearTexture(int texId) {
-        if (texId == 0) return;
-        int prevDraw = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        boolean wasScissor = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-        if (wasScissor) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-        int fbo = org.lwjgl.opengl.GL30.glGenFramebuffers();
-        try {
-            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, fbo);
-            org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,
-                org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, org.lwjgl.opengl.GL11.GL_TEXTURE_2D, texId, 0);
-            if (org.lwjgl.opengl.GL30.glCheckFramebufferStatus(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER)
-                    == org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE) {
-                org.lwjgl.opengl.GL30.glClearBufferfv(org.lwjgl.opengl.GL11.GL_COLOR, 0, new float[]{0f, 0f, 0f, 0f});
-            }
-        } finally {
-            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
-            org.lwjgl.opengl.GL30.glDeleteFramebuffers(fbo);
-            if (wasScissor) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
         }
     }
 
@@ -180,109 +118,30 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
         return stereoscopic$activeEye;
     }
 
-    /**
-     * Resolve a captured colortex texture id (LEFT or RIGHT bank, MAIN or ALT) to
-     * the currently-active eye's equivalent. Used by
-     * {@link com.mitchellmarx.stereoscopic.mixin.iris.MixinFinalPassRenderer} to
-     * remap {@code FinalPassRenderer$SwapPass.targetTexture} — a raw int field
-     * captured at pipeline build time pointing to LEFT-bank MAIN, never updated
-     * by {@link #stereoscopic$setActiveEye(int)}'s framebuffer-attachment walk.
-     * Without this remap the per-frame ALT→MAIN copy that backs Complementary's
-     * {@code colortex7} reflection cache (and {@code colortex2} TAA history)
-     * writes RIGHT-eye ALT data into LEFT-bank MAIN every frame, leaving
-     * RIGHT-bank MAIN never written.
-     */
-    @Override
-    public int stereoscopic$resolveActiveEyeTexId(int referenceTexId) {
-        if (!stereoscopic$enabled) return referenceTexId;
-        int meta = stereoscopic$reverseMap.get(referenceTexId);
-        if (meta < 0) return referenceTexId;
-        int colortexIdx = meta >>> 1;
-        boolean isAlt = (meta & 1) == 1;
-        if (colortexIdx < 0 || colortexIdx >= targets.length) return referenceTexId;
-        // == 1, NOT != 0: the post-resize sentinel (-1) must resolve LEFT —
-        // it is set mid-LEFT-eye, and the rest of that eye's final pass would
-        // otherwise copy into the RIGHT bank.
-        RenderTarget rt = (stereoscopic$activeEye == 1)
-            ? (stereoscopic$rightTargets != null ? stereoscopic$rightTargets[colortexIdx] : null)
-            : targets[colortexIdx];
-        if (rt == null) return referenceTexId;
-        return isAlt ? rt.getAltTexture() : rt.getMainTexture();
-    }
-
     @Override
     public void stereoscopic$setActiveEye(int eyeIndex) {
         if (!stereoscopic$enabled) return;
         if (eyeIndex < 0) eyeIndex = 0; else if (eyeIndex > 1) eyeIndex = 1;
         if (eyeIndex == stereoscopic$activeEye) return;
-
-        RenderTarget[] sourceBank = (eyeIndex == 0) ? targets : stereoscopic$rightTargets;
-
-        for (GlFramebuffer fb : ownedFramebuffers) {
-            Int2IntMap attMap = ((MixinGlFramebuffer)(Object) fb).stereoscopic$getAttachments();
-            int[] slots = attMap.keySet().toIntArray();
-            for (int slot : slots) {
-                int currentTexId = attMap.get(slot);
-                int meta = stereoscopic$reverseMap.get(currentTexId);
-                if (meta < 0) continue;
-                int colortexIdx = meta >>> 1;
-                boolean isAlt = (meta & 1) == 1;
-                if (colortexIdx >= sourceBank.length) continue;
-                RenderTarget rt = sourceBank[colortexIdx];
-                if (rt == null) continue;
-                int newTexId = isAlt ? rt.getAltTexture() : rt.getMainTexture();
-                if (newTexId != currentTexId) {
-                    fb.addColorAttachment(slot, newTexId);
-                }
-            }
+        for (RenderTarget rt : targets) {
+            if (rt != null) ((PerEyeRenderTargetHooks.EyeAwareRenderTarget) rt).stereoscopic$useEye(eyeIndex);
         }
+        stereoscopic$applyDepthEye(eyeIndex);
+        stereoscopic$activeEye = eyeIndex;
+    }
 
-        // Voxy's IrisVoxyRenderPipeline owns two framebuffers outside of
-        // ownedFramebuffers, with color attachments snapshotted to LEFT-bank
-        // texture IDs at pipeline build. Without this rebind, voxy's LOD
-        // pixels land in LEFT's gbuffer on both eyes; RIGHT's deferred
-        // composite then reads empty gbuffer and paints sky color in their
-        // place. Compat facade is a no-op when voxy isn't installed.
-        VoxyEyeRebindHooks.rebindForEye(sourceBank, stereoscopic$reverseMap);
-
+    @Unique
+    private void stereoscopic$applyDepthEye(int eyeIndex) {
         // depthSourceFb reads MC's main-FB depth which is shared across eyes.
-        noTranslucentsDestFb.addDepthAttachment(eyeIndex == 0 ? stereoscopic$leftNoTranslucents : stereoscopic$rightNoTranslucents);
-        noHandDestFb.addDepthAttachment(eyeIndex == 0 ? stereoscopic$leftNoHand : stereoscopic$rightNoHand);
-
-        // Field swap so:
-        //  - copyPreTranslucentDepth() / copyPreHandDepth() bind the active eye's
-        //    texture as the GL write target (they read the field directly, not
-        //    the destFb framebuffer).
-        //  - getDepthTextureNoTranslucents/NoHand return the active eye's bank
-        //    — used by IrisSamplers' depthtex1/depthtex2 supplier lambdas at
-        //    sampler-resolve time, which is what makes RIGHT-eye composite
-        //    passes sample their own eye's depth.
+        // Field swap so copyPreTranslucentDepth()/copyPreHandDepth() write the
+        // active eye's texture; the destination framebuffers' depth views back
+        // depthtex1/depthtex2 (IrisSamplers resolves them lazily per bind).
         // Originals stay in stereoscopic$left* and get restored before destroy/
         // resize so Iris's in-place lifecycle calls hit the LEFT-bank texture.
         noTranslucents = (eyeIndex == 0) ? stereoscopic$leftNoTranslucents : stereoscopic$rightNoTranslucents;
         noHand          = (eyeIndex == 0) ? stereoscopic$leftNoHand          : stereoscopic$rightNoHand;
-
-        stereoscopic$activeEye = eyeIndex;
-    }
-
-    // Direct get()/getOrCreate() reads (Iris sampler binding paths that bypass
-    // framebuffer attachments) — route to the active eye's bank.
-    @Inject(method = "get", at = @At("HEAD"), cancellable = true)
-    private void stereoscopic$routeGet(int index, CallbackInfoReturnable<RenderTarget> cir) {
-        if (!stereoscopic$enabled || stereoscopic$activeEye != 1) return;
-        if (index < 0 || index >= stereoscopic$rightTargets.length) return;
-        RenderTarget rt = stereoscopic$rightTargets[index];
-        if (rt != null) cir.setReturnValue(rt);
-    }
-
-    @Inject(method = "getOrCreate", at = @At("HEAD"), cancellable = true)
-    private void stereoscopic$routeGetOrCreate(int index, CallbackInfoReturnable<RenderTarget> cir) {
-        if (!stereoscopic$enabled || stereoscopic$activeEye != 1) return;
-        if (index < 0 || index >= stereoscopic$rightTargets.length) return;
-        RenderTarget rt = stereoscopic$rightTargets[index];
-        if (rt != null) cir.setReturnValue(rt);
-        // If the sibling isn't populated, fall through — Iris's create() then
-        // our @Inject(create, RETURN) mirror catches it for the next caller.
+        noTranslucentsDestFb.addDepthAttachment(noTranslucents);
+        noHandDestFb.addDepthAttachment(noHand);
     }
 
     /**
@@ -290,10 +149,7 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
      * reassigns fresh textures on a real resize. Restore fields to LEFT before
      * the body runs — otherwise it closes the RIGHT-bank texture and leaks the
      * LEFT one. Do NOT mutate {@link #stereoscopic$activeEye} here; this is
-     * called from beginLevelRendering inside both eye iterations, so a clobber
-     * would mis-route the eye==1 gate in {@link #stereoscopic$routeGet} for
-     * the rest of that eye's pass and the never-written RIGHT-half of the LEFT
-     * bank becomes the visible black-world symptom.
+     * called from beginLevelRendering inside both eye iterations.
      */
     @Inject(method = "resizeIfNeeded", at = @At("HEAD"))
     private void stereoscopic$resizeHead(int newDepthBufferVersion,
@@ -303,7 +159,7 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
                                           PackDirectives packDirectives,
                                           CallbackInfoReturnable<Boolean> cir) {
         if (!stereoscopic$enabled) return;
-        stereoscopic$resizeSavedEye = stereoscopic$activeEye;
+        stereoscopic$depthBeforeResize = currentDepthTexture;
         stereoscopic$resizeFieldWasOnRight =
             (noTranslucents == stereoscopic$rightNoTranslucents)
             || (noHand == stereoscopic$rightNoHand);
@@ -331,6 +187,27 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
         }
     }
 
+    /**
+     * On a main-depth change Iris re-attaches the new main depth to every owned
+     * framebuffer that has a depth attachment, including the DH gbuffer
+     * framebuffers, which carry DH's own depth texture. The first eye pass
+     * after stereo is enabled is such a change (the scratch target's depth
+     * replaces the window's), so DH LODs would then test against and write
+     * into the vanilla depth buffer and overdraw vanilla terrain and entities.
+     * Re-attach only framebuffers that were on the previous main depth.
+     */
+    @WrapOperation(method = "resizeIfNeeded",
+        at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/targets/RenderFramebuffer;addDepthAttachment(Lcom/mojang/renderpearl/api/textures/GpuTexture;)V"))
+    private void stereoscopic$keepForeignDepth(RenderFramebuffer framebuffer, GpuTexture texture, Operation<Void> original,
+                                                @Local(argsOnly = true) GpuTexture newDepthTextureId) {
+        if (stereoscopic$enabled && texture == newDepthTextureId
+            && framebuffer.getDepthView() != null
+            && framebuffer.getDepthView().texture() != stereoscopic$depthBeforeResize) {
+            return;
+        }
+        original.call(framebuffer, texture);
+    }
+
     @Unique
     private static int stereoscopic$glId(GpuTexture tex) {
         if (tex == null) return 0;
@@ -350,8 +227,10 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
                                         PackDirectives packDirectives,
                                         CallbackInfoReturnable<Boolean> cir) {
         if (!stereoscopic$enabled) return;
-        boolean sizeChanged = Boolean.TRUE.equals(cir.getReturnValue());
-        if (!sizeChanged) {
+        // Iris recreates the depth copies on a size OR depth-format change but
+        // returns only sizeChanged, so compare the texture itself.
+        boolean depthRecreated = noTranslucents != stereoscopic$leftNoTranslucents;
+        if (!depthRecreated) {
             // Common case: no resize. Restore field state from HEAD entry.
             if (stereoscopic$resizeFieldWasOnRight) {
                 if (stereoscopic$rightNoTranslucents != null) noTranslucents = stereoscopic$rightNoTranslucents;
@@ -365,29 +244,14 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
             stereoscopic$leftNoTranslucents = noTranslucents;
             stereoscopic$leftNoHand          = noHand;
 
-            for (int i = 0; i < stereoscopic$rightTargets.length; i++) {
-                RenderTarget rt = stereoscopic$rightTargets[i];
-                if (rt != null) {
-                    try { rt.destroy(); }
-                    catch (Throwable t) { Stereoscopic.LOG.warn("[stereo] right-bank colortex{} destroy on resize failed; GL texture leaked", i, t); }
-                    stereoscopic$rightTargets[i] = null;
-                }
-            }
-            stereoscopic$reverseMap.clear();
-            stereoscopic$reverseMap.defaultReturnValue(-1);
-            for (int i = 0; i < targets.length; i++) {
-                if (targets[i] != null) stereoscopic$mirrorSlot(i);
-            }
-
             stereoscopic$closeQuietly(stereoscopic$rightNoTranslucents);
             stereoscopic$closeQuietly(stereoscopic$rightNoHand);
             stereoscopic$rightNoTranslucents = stereoscopic$createDepthSibling("Depth / Opaque (eye R)");
             stereoscopic$rightNoHand          = stereoscopic$createDepthSibling("Depth / Before Hand (eye R)");
 
-            // FBs' color attachments currently point at the resized LEFT bank;
-            // sentinel forces the next setActiveEye to walk + rebind regardless
-            // of whether N matches the saved activeEye.
-            stereoscopic$activeEye = -1;
+            // The body attached the new LEFT depth textures; colortex targets
+            // already kept their eye (MixinRenderTarget).
+            if (stereoscopic$activeEye == 1) stereoscopic$applyDepthEye(1);
         } catch (Throwable t) {
             stereoscopic$dropSiblingBank("resize failed", t);
         }
@@ -402,23 +266,13 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
         // close RIGHT siblings ourselves below.
         if (stereoscopic$leftNoTranslucents != null) noTranslucents = stereoscopic$leftNoTranslucents;
         if (stereoscopic$leftNoHand          != null) noHand          = stereoscopic$leftNoHand;
-        try {
-            for (RenderTarget rt : stereoscopic$rightTargets) {
-                if (rt != null) {
-                    try { rt.destroy(); }
-                    catch (Throwable t) { Stereoscopic.LOG.warn("[stereo] right-bank colortex destroy on shutdown failed; GL texture leaked", t); }
-                }
-            }
-        } finally {
-            stereoscopic$rightTargets = null;
-        }
+        // Colortex RIGHT sets close in MixinRenderTarget's destroy hook.
         stereoscopic$closeQuietly(stereoscopic$rightNoTranslucents);
         stereoscopic$closeQuietly(stereoscopic$rightNoHand);
         stereoscopic$leftNoTranslucents = null;
         stereoscopic$leftNoHand = null;
         stereoscopic$rightNoTranslucents = null;
         stereoscopic$rightNoHand = null;
-        stereoscopic$reverseMap = null;
         stereoscopic$enabled = false;
     }
 
@@ -428,22 +282,17 @@ public abstract class MixinRenderTargets implements PerEyeRenderTargetHooks.EyeA
         PerEyeRenderTargetHooks.unregisterActiveTargets(this);
         if (stereoscopic$leftNoTranslucents != null) noTranslucents = stereoscopic$leftNoTranslucents;
         if (stereoscopic$leftNoHand          != null) noHand          = stereoscopic$leftNoHand;
-        if (stereoscopic$rightTargets != null) {
-            for (RenderTarget rt : stereoscopic$rightTargets) {
-                if (rt != null) {
-                    try { rt.destroy(); }
-                    catch (Throwable dt) { Stereoscopic.LOG.warn("[stereo] right-bank colortex destroy during drop failed; GL texture leaked", dt); }
-                }
-            }
+        for (RenderTarget rt : targets) {
+            if (rt == null) continue;
+            try { ((PerEyeRenderTargetHooks.EyeAwareRenderTarget) rt).stereoscopic$freeRight(); }
+            catch (Throwable dt) { Stereoscopic.LOG.warn("[stereo] right-eye colortex close during drop failed; GPU texture leaked", dt); }
         }
-        stereoscopic$rightTargets = null;
         stereoscopic$closeQuietly(stereoscopic$rightNoTranslucents);
         stereoscopic$closeQuietly(stereoscopic$rightNoHand);
         stereoscopic$leftNoTranslucents = null;
         stereoscopic$leftNoHand = null;
         stereoscopic$rightNoTranslucents = null;
         stereoscopic$rightNoHand = null;
-        stereoscopic$reverseMap = null;
         stereoscopic$enabled = false;
     }
 
