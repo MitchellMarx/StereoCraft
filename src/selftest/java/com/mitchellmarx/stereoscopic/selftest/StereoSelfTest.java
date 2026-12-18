@@ -67,12 +67,31 @@ public final class StereoSelfTest {
     /** shader: options file text to load the test pack with before this step, "-" to turn shaders off. */
     private static final class Step {
         final String name; final StereoMode mode; final float ipd, conv; final boolean swap, resize; final String shader;
+        boolean hand, noHand; // hand shots: GUI shown (the shader hand pass skips the hand with hideGUI); noHand = player invisible
         Step(String name, StereoMode mode, float ipd, float conv, boolean swap, boolean resize) {
             this(name, mode, ipd, conv, swap, resize, null);
         }
         Step(String name, StereoMode mode, float ipd, float conv, boolean swap, boolean resize, String shader) {
             this.name = name; this.mode = mode; this.ipd = ipd; this.conv = conv; this.swap = swap; this.resize = resize; this.shader = shader;
         }
+    }
+
+    /** First-person hand (issue #11): no-hand then hand shots, with and without swapEyes. */
+    private static void addHandSteps(java.util.List<Step> l, String prefix) {
+        for (boolean swap : new boolean[] {false, true}) {
+            String name = prefix + (swap ? "hand_swap" : "hand");
+            Step hidden = new Step(name + "_hidden", StereoMode.SBS_HALF, IPD, CONV, swap, false);
+            hidden.hand = hidden.noHand = true;
+            l.add(hidden);
+            Step shown = new Step(name, StereoMode.SBS_HALF, IPD, CONV, swap, false);
+            shown.hand = true;
+            l.add(shown);
+        }
+    }
+
+    private void checkHand(StereoChecks c, String prefix) {
+        c.hand(shots.get(prefix + "hand_hidden"), shots.get(prefix + "hand"));
+        c.hand(shots.get(prefix + "hand_swap_hidden"), shots.get(prefix + "hand_swap"));
     }
 
     private static final Step[] STEPS = steps();
@@ -87,12 +106,14 @@ public final class StereoSelfTest {
             new Step("full_conv4", StereoMode.SBS_FULL, IPD, CONV, false, false),
             new Step("half_ipd0", StereoMode.SBS_HALF, 0.0005f, 0f, false, false),
             new Step("half_conv4_after_resize", StereoMode.SBS_HALF, IPD, CONV, false, true)));
+        addHandSteps(l, "");
         if (SHADERS) {
             // Complementary r5.7: TAA_MODE 1 = TAA on, 0 = off.
             for (String[] pass : new String[][] {{"shaders", "TAA_MODE=1\n"}, {"shaders_noTAA", "TAA_MODE=0\n"}}) {
                 l.add(new Step(pass[0] + "_half_conv4", StereoMode.SBS_HALF, IPD, CONV, false, false, pass[1]));
                 l.add(new Step(pass[0] + "_half_parallel", StereoMode.SBS_HALF, PARALLEL_IPD, 0f, false, false));
                 l.add(new Step(pass[0] + "_half_ipd0", StereoMode.SBS_HALF, 0.0005f, 0f, false, false));
+                addHandSteps(l, pass[0] + "_");
             }
         }
         return l.toArray(new Step[0]);
@@ -144,6 +165,8 @@ public final class StereoSelfTest {
     }
 
     private static void column(WorldServer w, int x, int z, int height, int woolMeta) {
+        // setBlock into a not-yet-loaded chunk lands in EmptyChunk and is silently dropped.
+        w.theChunkProviderServer.loadChunk(x >> 4, z >> 4);
         for (int y = Y; y < Y + height; y++) w.setBlock(x, y, z, Blocks.wool, woolMeta, 3);
     }
 
@@ -219,6 +242,8 @@ public final class StereoSelfTest {
     }
 
     private static void apply(Minecraft mc, Step s) throws Exception {
+        mc.gameSettings.hideGUI = !s.hand;
+        mc.thePlayer.setInvisible(s.noHand);
         StereoConfig.stereoscopicMode = s.mode;
         StereoConfig.stereoIpd = s.ipd;
         StereoConfig.stereoConvergence = s.conv;
@@ -291,6 +316,7 @@ public final class StereoSelfTest {
         c.aspect(shots.get("mono"), shots.get("half_conv4"), shots.get("full_conv4"));
         c.eyesIdentical(shots.get("half_ipd0"));
         c.popupInBothHalves(popupShot);
+        checkHand(c, "");
         if (SHADERS) {
             for (String p : new String[] {"shaders", "shaders_noTAA"}) {
                 c.presence(shots.get(p + "_half_conv4"), shots.get(p + "_half_parallel"));
@@ -298,6 +324,7 @@ public final class StereoSelfTest {
                 c.depthScaling(shots.get(p + "_half_parallel"), DEPTH);
                 c.convergenceConsistent(shots.get(p + "_half_conv4"), shots.get(p + "_half_parallel"));
                 c.eyesIdentical(shots.get(p + "_half_ipd0"));
+                checkHand(c, p + "_");
             }
         } else {
             StereoChecks.LOG.info("[stereo-test] shaders: SKIPPED (no -Dstereoscopic.test.shaderpack)");
