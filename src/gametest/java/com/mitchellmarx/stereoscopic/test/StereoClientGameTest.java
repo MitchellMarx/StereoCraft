@@ -15,6 +15,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.config.IrisConfig;
 
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -111,7 +112,10 @@ public class StereoClientGameTest implements FabricClientGameTest {
             // -Dstereoscopic.test.lodOnly: only the LOD passes (the second
             // client of the stereoTest task, run with the other LOD mod).
             boolean lodOnly = Boolean.getBoolean("stereoscopic.test.lodOnly");
-            if (!lodOnly) nearPass(context);
+            if (!lodOnly) {
+                nearPass(context);
+                handPass(context, "");
+            }
             context.getInput().resizeWindow(1000, 560);
             context.waitTicks(20);
 
@@ -199,6 +203,50 @@ public class StereoClientGameTest implements FabricClientGameTest {
         checkAspect(mono, half, full);
     }
 
+    /**
+     * First-person hand (issue #11): drawn only with the HUD shown, so the
+     * other passes never see it. Diffs HUD-on against HUD-off and requires a
+     * hand-sized change in the lower-right of each half, at the same place in
+     * both halves, with and without swapEyes.
+     */
+    private void handPass(ClientGameTestContext context, String prefix) {
+        for (boolean swap : new boolean[] {false, true}) {
+            String name = prefix + (swap ? "hand_swap" : "hand");
+            set(context, StereoMode.SBS_HALF, IPD, CONV, swap);
+            BufferedImage off = capture(context, name + "_hidden").img();
+            StereoTestCompat.setHudShown(context, true);
+            context.waitTicks(5);
+            BufferedImage on = capture(context, name).img();
+            StereoTestCompat.setHudShown(context, false);
+            context.waitTicks(5);
+            int half = on.getWidth() / 2;
+            double[] l = handBlob(off, on, 0, half), r = handBlob(off, on, half, on.getWidth());
+            log("%s: left n=%.0f cx=%.2f cy=%.2f, right n=%.0f cx=%.2f cy=%.2f", name, l[0], l[1], l[2], r[0], r[1], r[2]);
+            double minN = 0.01 * half * on.getHeight();
+            if (l[0] < minN) fail(name + ": hand missing in LEFT half");
+            if (r[0] < minN) fail(name + ": hand missing in RIGHT half");
+            if (l[0] >= minN && r[0] >= minN) {
+                if (Math.max(l[0], r[0]) > 1.5 * Math.min(l[0], r[0])) fail(String.format("%s: hand size differs between halves (%.0f vs %.0f px)", name, l[0], r[0]));
+                if (Math.abs(l[1] - r[1]) > 0.08 || Math.abs(l[2] - r[2]) > 0.08) fail(String.format("%s: hand at a different place in each half (%.2f,%.2f vs %.2f,%.2f)", name, l[1], l[2], r[1], r[2]));
+            }
+        }
+        set(context, StereoMode.OFF, IPD, CONV, false);
+    }
+
+    /** Changed pixels in the lower-right of one half, above the hotbar: {count, centroid x, centroid y} relative to the half. */
+    private static double[] handBlob(BufferedImage off, BufferedImage on, int x0, int x1) {
+        int w = x1 - x0, h = on.getHeight();
+        double n = 0, sx = 0, sy = 0;
+        for (int y = h / 2; y < (int) (h * 0.85); y++) {
+            for (int x = x0 + w / 2; x < x1; x++) {
+                int a = off.getRGB(x, y), b = on.getRGB(x, y);
+                int d = Math.abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255));
+                if (d > 60) { n++; sx += x - x0; sy += y; }
+            }
+        }
+        return n == 0 ? new double[] {0, 0, 0} : new double[] {n, sx / n / w, sy / n / h};
+    }
+
     private String verdict() {
         return failures.isEmpty() ? "ALL CHECKS PASSED" : "Stereo test failed:\n  " + String.join("\n  ", failures);
     }
@@ -257,6 +305,7 @@ public class StereoClientGameTest implements FabricClientGameTest {
         Shot par = shot(context, tag + "_half_parallel", StereoMode.SBS_HALF, parallelIpd, 0f, false);
         checkEyesIdentical(context, tag + "_half_ipd0");
         if (Boolean.getBoolean("stereoscopic.test.probeTaa")) probeTaaHistory(context, tag);
+        handPass(context, tag + "_");
         set(context, StereoMode.OFF, IPD, CONV, false);
         disableShaders(context);
         checkPresence(half, par);
