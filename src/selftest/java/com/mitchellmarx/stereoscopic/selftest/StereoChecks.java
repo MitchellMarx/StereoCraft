@@ -24,6 +24,39 @@ final class StereoChecks {
         this.parallelIpd = parallelIpd;
     }
 
+    /**
+     * First-person hand (issue #11): HUD-on minus HUD-off must show a
+     * hand-sized change in the lower-right of each half, at the same place in
+     * both halves.
+     */
+    void hand(Shot hidden, Shot shown) {
+        String name = shown.name();
+        int half = shown.img().getWidth() / 2;
+        double[] l = handBlob(hidden.img(), shown.img(), 0, half), r = handBlob(hidden.img(), shown.img(), half, shown.img().getWidth());
+        log("%s: left n=%.0f cx=%.2f cy=%.2f, right n=%.0f cx=%.2f cy=%.2f", name, l[0], l[1], l[2], r[0], r[1], r[2]);
+        double minN = 0.01 * half * shown.img().getHeight();
+        if (l[0] < minN) fail(name + ": hand missing in LEFT half");
+        if (r[0] < minN) fail(name + ": hand missing in RIGHT half");
+        if (l[0] >= minN && r[0] >= minN) {
+            if (Math.max(l[0], r[0]) > 1.5 * Math.min(l[0], r[0])) fail(String.format("%s: hand size differs between halves (%.0f vs %.0f px)", name, l[0], r[0]));
+            if (Math.abs(l[1] - r[1]) > 0.08 || Math.abs(l[2] - r[2]) > 0.08) fail(String.format("%s: hand at a different place in each half (%.2f,%.2f vs %.2f,%.2f)", name, l[1], l[2], r[1], r[2]));
+        }
+    }
+
+    /** Changed pixels in the lower-right of one half, above the hotbar: {count, centroid x, centroid y} relative to the half. */
+    private static double[] handBlob(java.awt.image.BufferedImage off, java.awt.image.BufferedImage on, int x0, int x1) {
+        int w = x1 - x0, h = on.getHeight();
+        double n = 0, sx = 0, sy = 0;
+        for (int y = h / 2; y < (int) (h * 0.85); y++) {
+            for (int x = x0 + w / 2; x < x1; x++) {
+                int a = off.getRGB(x, y), b = on.getRGB(x, y);
+                int d = Math.abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255));
+                if (d > 60) { n++; sx += x - x0; sy += y; }
+            }
+        }
+        return n == 0 ? new double[] {0, 0, 0} : new double[] {n, sx / n / w, sy / n / h};
+    }
+
     void presence(Shot... shots) {
         for (Shot s : shots) {
             for (Marker m : Marker.values()) {

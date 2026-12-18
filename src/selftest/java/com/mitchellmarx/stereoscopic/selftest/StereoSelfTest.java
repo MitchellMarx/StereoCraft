@@ -171,6 +171,7 @@ public final class StereoSelfTest {
             checks.eyesIdentical(get("half_ipd0"));
             return true;
         });
+        handPass("");
 
         if (SHADERS) {
             shaderPass("shaders", "TAA_DEFINE=1\n", NEAR_DEPTH, PARALLEL_IPD, false);
@@ -267,6 +268,7 @@ public final class StereoSelfTest {
         shot(tag + "_half_conv4", StereoMode.SBS_HALF, IPD, CONV, false);
         shot(tag + "_half_parallel", StereoMode.SBS_HALF, parallelIpd, 0f, false);
         shot(tag + "_half_ipd0", StereoMode.SBS_HALF, ZERO_IPD, 0f, false);
+        if (!lod) handPass(tag + "_");
         then(mc -> {
             setMode(mc, StereoMode.OFF);
             setShaders(mc, false, null);
@@ -298,6 +300,17 @@ public final class StereoSelfTest {
             wait = 2;
             return true;
         });
+    }
+
+    /** First-person hand (issue #11): drawn only with the HUD shown; HUD-on vs HUD-off, with and without swapEyes. */
+    private static void handPass(String prefix) {
+        for (boolean swap : new boolean[] {false, true}) {
+            String name = prefix + (swap ? "hand_swap" : "hand");
+            shot(name + "_hidden", StereoMode.SBS_HALF, IPD, CONV, swap);
+            then(mc -> { mc.options.hideGui = false; wait = 5; return true; });
+            shot(name, StereoMode.SBS_HALF, IPD, CONV, swap);
+            then(mc -> { mc.options.hideGui = true; checks.hand(get(name + "_hidden"), get(name)); wait = 5; return true; });
+        }
     }
 
     /**
