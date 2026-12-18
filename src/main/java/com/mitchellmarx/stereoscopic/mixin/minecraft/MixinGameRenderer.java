@@ -145,6 +145,16 @@ public abstract class MixinGameRenderer {
                 } finally {
                     PerEyeRenderer.setScratchFbActive(false);
                 }
+                // Clouds (issue #8): CloudRenderer.render writes the
+                // camera-relative cloud offset into a persistently mapped
+                // ring-buffer slot that rotates once per frame. The RIGHT
+                // eye's write then landed in the slot the LEFT eye's queued
+                // draw had not read yet, so the LEFT eye drew clouds with the
+                // RIGHT eye's offset whenever the GPU lagged (left-eye-only
+                // jitter). Rotate between the eyes.
+                if (StereoState.INSTANCE.getCurrentEye() == StereoState.Eye.LEFT) {
+                    minecraft.levelRenderer.getCloudRenderer().endFrame();
+                }
                 stereoscopic$blitScratchToMain(scratch, realMainFb, w, h);
             });
         } finally {

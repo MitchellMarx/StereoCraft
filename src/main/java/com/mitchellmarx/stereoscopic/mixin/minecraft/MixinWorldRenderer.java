@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -70,4 +71,16 @@ public abstract class MixinWorldRenderer {
     // framegraph pass lambda, not in renderLevel, so intercepting the reset
     // method itself is robust to the lambda's synthetic name / Sodium
     // restructuring — see MixinParticlesRenderState.
+
+    /**
+     * Hitboxes, chunk borders and the other debug shapes (issue #9) are
+     * gizmos: {@code finalizeGizmoCollection} drains the frame's collected gizmos, so the RIGHT
+     * eye drained an empty collector and drew none. The RIGHT eye keeps the
+     * LEFT eye's gizmos instead.
+     */
+    @Inject(method = "finalizeGizmoCollection()V", at = @At("HEAD"), cancellable = true)
+    private void stereoscopic$keepLeftEyeGizmos(CallbackInfo ci) {
+        StereoState s = StereoState.INSTANCE;
+        if (s.isActive() && s.getCurrentEye() == StereoState.Eye.RIGHT) ci.cancel();
+    }
 }

@@ -115,6 +115,8 @@ public class StereoClientGameTest implements FabricClientGameTest {
             if (!lodOnly) {
                 nearPass(context);
                 handPass(context, "");
+                hitboxPass(context);
+                cloudPass(context);
             }
             context.getInput().resizeWindow(1000, 560);
             context.waitTicks(20);
@@ -231,6 +233,130 @@ public class StereoClientGameTest implements FabricClientGameTest {
             }
         }
         set(context, StereoMode.OFF, IPD, CONV, false);
+    }
+
+    /**
+     * F3+B hitboxes (issue #9): debug shapes are gizmos, drained once per
+     * frame. Diffs hitboxes-on against off (ticks frozen and DH, whose clouds
+     * move with wall-clock time, off) and requires the sheep's outline in mono
+     * and in both halves, at a similar size.
+     */
+    private void hitboxPass(ClientGameTestContext context) {
+        server.runCommand("tick freeze");
+        lodRendering(context, "dh", false);
+        for (StereoMode mode : List.of(StereoMode.OFF, StereoMode.SBS_HALF)) {
+            String name = mode == StereoMode.OFF ? "hitbox_mono" : "hitbox";
+            set(context, mode, IPD, CONV, false);
+            BufferedImage off = capture(context, name + "_hidden").img();
+            context.runOnClient(mc -> StereoTestCompat.setEntityHitboxes(mc, true));
+            context.waitTicks(5);
+            BufferedImage on = capture(context, name).img();
+            context.runOnClient(mc -> StereoTestCompat.setEntityHitboxes(mc, false));
+            context.waitTicks(5);
+            int w = on.getWidth(), min = w * on.getHeight() / 4000;
+            if (mode == StereoMode.OFF) {
+                int n = changedPixels(off, on, 0, w);
+                log("hitbox mono: changed px %d", n);
+                if (n < min) fail("hitbox: missing in mono (" + n + " px)");
+                continue;
+            }
+            int l = changedPixels(off, on, 0, w / 2), r = changedPixels(off, on, w / 2, w);
+            log("hitbox: changed px left %d, right %d", l, r);
+            if (l < min / 2) fail("hitbox: missing in LEFT half (" + l + " px)");
+            if (r < min / 2) fail("hitbox: missing in RIGHT half (" + r + " px)");
+            if (l >= min / 2 && r >= min / 2 && Math.max(l, r) > 2 * Math.min(l, r)) fail("hitbox: differs between halves (" + l + " vs " + r + " px)");
+        }
+        server.runCommand("tick unfreeze");
+        lodRendering(context, "dh", true);
+        set(context, StereoMode.OFF, IPD, CONV, false);
+    }
+
+    private static int changedPixels(BufferedImage a, BufferedImage b, int x0, int x1) {
+        int n = 0;
+        for (int y = 0; y < a.getHeight(); y++) {
+            for (int x = x0; x < x1; x++) {
+                if (channelDiff(a.getRGB(x, y), b.getRGB(x, y)) > 60) n++;
+            }
+        }
+        return n;
+    }
+
+    private static int channelDiff(int a, int b) {
+        return Math.abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255));
+    }
+
+    /**
+     * Clouds (issue #8): the cloud mesh is built per 12-block cell around the
+     * camera and placed by a per-frame UBO. With the eyes on either side of a
+     * cell edge, the LEFT eye drew its mesh with the RIGHT eye's offset (a
+     * 12-block jump). Looks up with the eyes straddling a cell edge (time
+     * frozen) and requires the halves to match up to a small shift.
+     */
+    private void cloudPass(ClientGameTestContext context) {
+        float ipd = 1f;
+        // DH swaps vanilla clouds for its own; the bug is in vanilla's.
+        lodRendering(context, "dh", false);
+        context.runOnClient(mc -> StereoTestCompat.setVanillaClouds(mc, true));
+        set(context, StereoMode.SBS_HALF, ipd, 0f, false); // mode changes wait for the markers: switch while facing them
+        server.runCommand("tick freeze");
+        context.waitTicks(5);
+        // CloudRenderer.prepare: cloudX = camX + (gameTime + partialTick) * 0.03, cells of 12.
+        double drift = context.computeOnClient(mc -> (StereoTestCompat.gameTime(mc) + 0.5) * 0.03);
+        double x = 12 * Math.round(drift / 12) - drift; // camera on a cell edge, eyes at x ± ipd/2
+        server.runCommand(String.format(java.util.Locale.ROOT, "tp @p %.4f -60 0.5 0 -70", x));
+        context.waitTicks(10);
+        double worst = 0;
+        int cloudPx = 0;
+        for (int i = 0; i < 4; i++) {
+            BufferedImage img = capture(context, "clouds_" + i).img();
+            int half = img.getWidth() / 2;
+            double best = Double.MAX_VALUE;
+            for (int dx = -10; dx <= 10; dx++) best = Math.min(best, halfMad(img, half, dx));
+            cloudPx = Math.max(cloudPx, cloudPixels(img, 0, half));
+            worst = Math.max(worst, best);
+        }
+        log("clouds: worst L/R mismatch %.2f, cloud px %d", worst, cloudPx);
+        if (cloudPx < 1000) fail("clouds: none visible (" + cloudPx + " px)");
+        else if (worst > 6) fail(String.format("clouds: LEFT and RIGHT halves differ (%.2f) with the eyes across a cloud cell edge", worst));
+        // The mismatch above needs the GPU to lag behind the CPU; the shared
+        // UBO slot that causes it doesn't.
+        StereoTestProbe.cloudFrames = StereoTestProbe.cloudSharedSlotFrames = 0;
+        context.waitTicks(20);
+        int frames = StereoTestProbe.cloudFrames, shared = StereoTestProbe.cloudSharedSlotFrames;
+        log("clouds: %d of %d stereo frames wrote both eyes' cloud UBO to one slot", shared, frames);
+        if (frames == 0) fail("clouds: UBO probe saw no stereo frames");
+        else if (shared > 0) fail("clouds: RIGHT eye overwrote the LEFT eye's cloud UBO slot in " + shared + " of " + frames + " frames");
+        server.runCommand("tick unfreeze");
+        context.runOnClient(mc -> StereoTestCompat.setVanillaClouds(mc, false));
+        lodRendering(context, "dh", true);
+        server.runCommand("tp @p 0.5 -60 0.5 0 10");
+        context.waitTicks(10);
+        set(context, StereoMode.OFF, IPD, CONV, false);
+    }
+
+    /** Mean per-pixel RGB difference between the halves, RIGHT shifted by dx, over the inner part of each half. */
+    private static double halfMad(BufferedImage img, int half, int dx) {
+        long sum = 0, n = 0;
+        int m = 16;
+        for (int y = m; y < img.getHeight() - m; y += 2) {
+            for (int x = m; x < half - m; x += 2) {
+                sum += channelDiff(img.getRGB(x, y), img.getRGB(half + x + dx, y));
+                n++;
+            }
+        }
+        return (double) sum / n;
+    }
+
+    private static int cloudPixels(BufferedImage img, int x0, int x1) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = x0; x < x1; x++) {
+                int c = img.getRGB(x, y);
+                int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+                if (r > 200 && g > 200 && b > 200) n++;
+            }
+        }
+        return n;
     }
 
     /** Changed pixels in the lower-right of one half, above the hotbar: {count, centroid x, centroid y} relative to the half. */
