@@ -7,5 +7,6 @@
   "entrypoints": {
     "fabric-client-gametest": ["com.mitchellmarx.stereoscopic.test.StereoClientGameTest"]
   },
+  "mixins": ["stereoscopic-test.mixins.json"],
   "depends": { "stereoscopic": "*" }
 }
