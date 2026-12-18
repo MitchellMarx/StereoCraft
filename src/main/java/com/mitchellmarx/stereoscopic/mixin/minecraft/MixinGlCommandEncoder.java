@@ -3,9 +3,14 @@ package com.mitchellmarx.stereoscopic.mixin.minecraft;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.opengl.DirectStateAccess;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.lwjgl.opengl.GL30C;
 
 /**
  * Fix vanilla MC bug in {@link GlCommandEncoder#copyTextureToTexture}: it
@@ -48,5 +53,26 @@ public abstract class MixinGlCommandEncoder {
             srcX0, srcY0, srcX0 + width, srcY0 + height,
             dstX0, dstY0, dstX0 + width, dstY0 + height,
             mask, filter);
+    }
+
+    /**
+     * Fix vanilla MC 26.3 bug in {@code copyTextureToBuffer}: for a depth
+     * source it sets {@code glReadBuffer(GL_NONE)} on its shared read FBO and
+     * never sets it back, so every later color readback and color
+     * {@code copyTextureToTexture} through that FBO reads nothing. Distant
+     * Horizons 3.4.1 reads depth there every frame, which empties our per-eye
+     * blur background and blacks out screenshots. Restore the color read
+     * buffer while the FBO is still bound.
+     */
+    @Inject(
+        method = "copyTextureToBuffer(Lcom/mojang/renderpearl/api/textures/GpuTexture;Lcom/mojang/renderpearl/api/buffers/GpuBuffer;JLjava/lang/Runnable;IIIII)V",
+        at = @At(value = "INVOKE",
+                 target = "Lcom/mojang/renderpearl/backend/opengl/GlStateManager;_readPixels(IIIIIIJ)V",
+                 shift = At.Shift.AFTER)
+    )
+    private void stereoscopic$restoreColorReadBuffer(GpuTexture source, @SuppressWarnings("unused") com.mojang.renderpearl.api.buffers.GpuBuffer destination,
+                                                    long offset, Runnable callback, int mipLevel, int x, int y, int width, int height,
+                                                    CallbackInfo ci) {
+        if (source.getFormat().hasDepthAspect()) GlStateManager._glReadBuffer(GL30C.GL_COLOR_ATTACHMENT0);
     }
 }
