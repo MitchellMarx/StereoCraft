@@ -157,6 +157,10 @@ public final class StereoSelfTest {
         sheep.setFleeceColor(2); // magenta
         sheep.setLocationAndAngles(2.5, Y, 8.5, 90f, 0f);
         sheep.addPotionEffect(new PotionEffect(Potion.moveSlowdown.id, 1_000_000, 10));
+        // 1.7.10 has no NoAI tag: drop the AI tasks so it neither turns, grazes
+        // nor drifts in front of the yellow pillar between shots.
+        sheep.tasks.taskEntries.clear();
+        sheep.targetTasks.taskEntries.clear();
         w.spawnEntityInWorld(sheep);
         for (Object o : server.getConfigurationManager().playerEntityList) {
             ((EntityPlayerMP) o).playerNetServerHandler.setPlayerLocation(0.5, Y, 0.5, 0f, 10f);
