@@ -23,6 +23,10 @@ final class StereoTestCompat {
         context.runOnClient(mc -> mc.options.hudHidden = true);
     }
 
+    static void setHudShown(ClientGameTestContext context, boolean shown) {
+        context.runOnClient(mc -> mc.options.hudHidden = !shown);
+    }
+
     static Path gameDir(MinecraftClient mc) {
         return mc.runDirectory.toPath();
     }
