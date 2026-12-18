@@ -23,6 +23,10 @@ final class StereoTestCompat {
         context.getInput().pressKey(o -> o.keyToggleGui); // F1
     }
 
+    static void setHudShown(ClientGameTestContext context, boolean shown) {
+        context.runOnClient(mc -> mc.options.hideGui = !shown);
+    }
+
     static Path gameDir(Minecraft mc) {
         return mc.gameDirectory.toPath();
     }
