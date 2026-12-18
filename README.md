@@ -23,7 +23,8 @@ branch is independent.
 | `fabric-26.1.2`  | Fabric   | 26.1.2    | Unobfuscated (no mappings), non-remapping Loom, Java 25. |
 | `fabric-1.21.11` | Fabric   | 1.21.11   | Yarn mappings, remapping Loom.                     |
 | `neoforge`       | NeoForge | 1.21.1    | Parchment / Mojang mappings.                       |
-| `angelica`       | Angelica | 1.7.10    | Angelica/GTNH-era rendering.                       |
+| `angelica`       | Angelica | 1.7.10    | Angelica 2.1.x (GTNH-era rendering).               |
+| `angelica-2.2`   | Angelica | 1.7.10    | Angelica 2.2.x; not compatible with Angelica 2.1.  |
 
 > MC 26.x ships unobfuscated (real names + parameter names), so the `fabric-26.*`
 > branches drop Yarn/intermediary entirely and use the non-remapping
@@ -47,7 +48,7 @@ on and off) and on a far scene drawn only by Distant Horizons / Voxy.
 | ------ | ------- |
 | `fabric-*` | `./gradlew stereoTest` |
 | `neoforge` | `./gradlew runSelftest` |
-| `angelica` | `./gradlew runClient25 -Pstereoscopic.selftest` |
+| `angelica`, `angelica-2.2` | `./gradlew runClient25 -Pstereoscopic.selftest` |
 
 ## Project structure (version branches)
 
