@@ -61,4 +61,19 @@ final class StereoTestCompat {
     static Path screenshot(ClientGameTestContext context, String name) {
         return context.takeScreenshot(name);
     }
+
+    static long gameTime(Minecraft mc) {
+        return mc.level.getGameTime();
+    }
+
+    static void setVanillaClouds(Minecraft mc, boolean fancy) {
+        mc.options.cloudStatus().set(fancy ? net.minecraft.client.CloudStatus.FANCY : net.minecraft.client.CloudStatus.OFF);
+    }
+
+    /** F3+B entity hitboxes. */
+    static void setEntityHitboxes(Minecraft mc, boolean on) {
+        mc.debugEntries.setStatus(net.minecraft.client.gui.components.debug.DebugScreenEntries.ENTITY_HITBOXES,
+            on ? net.minecraft.client.gui.components.debug.DebugScreenEntryStatus.ALWAYS_ON
+               : net.minecraft.client.gui.components.debug.DebugScreenEntryStatus.NEVER);
+    }
 }
