@@ -105,19 +105,15 @@ dependencies {
     // voxy-neoforge excludes; NOT added at runtime (the hook is hard-disabled).
     compileOnly("maven.modrinth:voxy:${project.property("voxy_version")}")
 
-    // SodiumOptionsAPI + Forgified Fabric API: optional soft deps from the
-    // Aeronautics modpack (no Modrinth maven for SOAPI). SOAPI's OptionGUIConstruction.EVENT
-    // is a net.fabricmc.fabric.api.event.Event which lives in forgified-fabric-api.
-    val soapiJarPath = (project.findProperty("stereoscopic.soapiJar") as String?)
-        ?: "C:/Users/felix/curseforge/minecraft/Instances/All of Create - Aeronautics (2)/mods/sodiumoptionsapi-neoforge-1.0.10-1.21.1.jar"
+    // SodiumOptionsAPI + Forgified Fabric API: optional soft deps. SOAPI's
+    // OptionGUIConstruction.EVENT is a net.fabricmc.fabric.api.event.Event which lives
+    // in forgified-fabric-api.
+    compileOnly("maven.modrinth:sodium-options-api:neoforge-1.21.1-1.0.10")
     // fabric-api-base is shipped jarjar'd inside forgified-fabric-api.
     // We extracted it once to libs/ so compileOnly can resolve net.fabricmc.fabric.api.event.Event
     // without unpacking the parent each build. The actual classes come from forgified-fabric-api
     // at runtime.
-    val soapiJar = file(soapiJarPath)
     val fabricApiBaseJar = file("libs/fabric-api-base-0.4.42.jar")
-    if (soapiJar.isFile) compileOnly(files(soapiJar))
-        else logger.lifecycle("SOAPI compileOnly skipped: $soapiJarPath not found.")
     if (fabricApiBaseJar.isFile) compileOnly(files(fabricApiBaseJar))
         else logger.lifecycle("fabric-api-base compileOnly skipped: libs/fabric-api-base-0.4.42.jar not found.")
 
