@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "com.mitchellmarx.stereoscopic.test.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["MixinGlCommandEncoderReadBuffer"],
+  "client": ["MixinCloudRendererProbe", "MixinGameRendererGizmoScope", "MixinGlCommandEncoderReadBuffer"],
   "injectors": { "defaultRequire": 1 }
 }

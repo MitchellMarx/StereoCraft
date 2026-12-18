@@ -27,6 +27,13 @@ final class StereoTestCompat {
         context.runOnClient(mc -> { if (mc.gui.hud.isHidden() == shown) mc.gui.hud.toggle(); });
     }
 
+    /** F3+B entity hitboxes. */
+    static void setEntityHitboxes(Minecraft mc, boolean on) {
+        mc.debugEntries.setStatus(net.minecraft.client.gui.components.debug.DebugScreenEntries.ENTITY_HITBOXES,
+            on ? net.minecraft.client.gui.components.debug.DebugScreenEntryStatus.ALWAYS_ON
+               : net.minecraft.client.gui.components.debug.DebugScreenEntryStatus.NEVER);
+    }
+
     static Path gameDir(Minecraft mc) {
         return mc.gameDirectory.toPath();
     }

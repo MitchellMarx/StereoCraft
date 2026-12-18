@@ -6,6 +6,8 @@ import com.mitchellmarx.stereoscopic.core.StereoState;
 import net.minecraft.client.renderer.LevelRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
 
@@ -47,5 +49,18 @@ public abstract class MixinWorldRenderer {
         StereoState s = StereoState.INSTANCE;
         if (s.isActive() && s.getCurrentEye() == StereoState.Eye.LEFT) return;
         original.call(list);
+    }
+
+    /**
+     * Hitboxes, chunk borders and the other debug shapes (issue #9) are
+     * gizmos: {@code finalizeGizmoCollection} drains the frame's collected
+     * gizmos into {@code finalizedGizmos}, so the RIGHT eye drained an empty
+     * collector and drew none. The RIGHT eye keeps the LEFT eye's finalized
+     * gizmos instead.
+     */
+    @Inject(method = "finalizeGizmoCollection()V", at = @At("HEAD"), cancellable = true)
+    private void stereoscopic$keepLeftEyeGizmos(CallbackInfo ci) {
+        StereoState s = StereoState.INSTANCE;
+        if (s.isActive() && s.getCurrentEye() == StereoState.Eye.RIGHT) ci.cancel();
     }
 }
