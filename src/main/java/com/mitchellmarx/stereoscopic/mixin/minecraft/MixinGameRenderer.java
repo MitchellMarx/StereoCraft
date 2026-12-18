@@ -25,6 +25,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.Redirect;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -57,6 +59,25 @@ public abstract class MixinGameRenderer {
         RenderTarget scratch = PerEyeRenderer.getScratchFb();
         if (scratch == null) return;
         cir.setReturnValue(scratch);
+    }
+
+    /**
+     * First-person hand / 3D HUD (issue #11). {@code renderLevel} draws the
+     * hand in {@code render3dHud} -> {@code renderItemInHand}, and those read
+     * the private {@code mainRenderTarget} FIELD rather than the accessor, so
+     * the scratch substitution above never applied: the hand landed on the
+     * real main target at full-window size and the next eye's scratch blit
+     * painted over it. Route the field reads through the accessor, as
+     * MixinSkyRenderer does for SkyRenderer's captured target.
+     */
+    @Redirect(
+        method = {"render3dHud", "renderItemInHand", "integrate3DHudDepth"},
+        at = @At(value = "FIELD",
+                 target = "Lnet/minecraft/client/renderer/GameRenderer;mainRenderTarget:Lcom/mojang/blaze3d/pipeline/RenderTarget;",
+                 opcode = Opcodes.GETFIELD)
+    )
+    private RenderTarget stereoscopic$hudReadsLiveTarget(GameRenderer self) {
+        return self.mainRenderTarget();
     }
 
     /** True once we've forced Iris's pipeline to rebuild after first stereo activation. */
