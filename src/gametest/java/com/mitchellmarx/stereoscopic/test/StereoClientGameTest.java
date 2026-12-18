@@ -397,9 +397,9 @@ public class StereoClientGameTest implements FabricClientGameTest {
         }
         // Still missing: record it, then see whether a tiny camera turn (a
         // player moving the mouse) brings it back, so the later shots stay valid.
-        server.runCommand("tp @p ~ ~ ~ ~0.5 ~");
+        server.runCommand("execute as @p at @s run tp @s ~ ~ ~ ~0.5 ~");
         context.waitTicks(10);
-        server.runCommand("tp @p ~ ~ ~ ~-0.5 ~");
+        server.runCommand("execute as @p at @s run tp @s ~ ~ ~ ~-0.5 ~");
         context.waitTicks(20);
         boolean back = vanillaDrawn(context, mode);
         fail(String.format("vanilla world (terrain + entities) not drawn ~12 s after switching to %s; %s",
