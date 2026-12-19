@@ -8,6 +8,7 @@
   "client": [
     "angelica.MixinGLStateManager_StereoRemap",
     "angelica.MixinHUDCaching_Stereo",
+    "dh.MixinMinecraftRenderWrapper_MonoCamera",
     "iris.AccessorGlFramebuffer",
     "iris.AccessorGlResource",
     "iris.AccessorRenderTarget",
@@ -22,6 +23,7 @@
     "iris.MixinMatrixUniforms_PerEye",
     "iris.MixinRenderTargets",
     "iris.MixinWorldRenderingPipeline_SetActiveEye",
+    "minecraft.MixinActiveRenderInfo_EyeToMono",
     "minecraft.MixinEntityRenderer_Stereo",
     "minecraft.MixinEntityRenderer_StereoCamera",
     "minecraft.MixinEntityRenderer_StereoTimerFreeze",

@@ -4,6 +4,7 @@ import com.mitchellmarx.stereoscopic.config.StereoConfig;
 import com.mitchellmarx.stereoscopic.core.StereoMode;
 import com.mitchellmarx.stereoscopic.selftest.StereoMetrics.Shot;
 import cpw.mods.fml.common.FMLCommonHandler;
+import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -64,9 +65,29 @@ public final class StereoSelfTest {
         DEPTH.put(StereoMetrics.Marker.PARTICLE, 19.5);
     }
 
+    /**
+     * LOD scene (behind the start position, viewed facing -Z): pillars 70-110
+     * blocks away, beyond the LOD pass's vanilla render distance, so only
+     * Distant Horizons draws them; a second sheep and the particle stay vanilla.
+     */
+    private static final Map<StereoMetrics.Marker, Double> LOD_DEPTH = new EnumMap<>(StereoMetrics.Marker.class);
+    static {
+        LOD_DEPTH.put(StereoMetrics.Marker.RED, 69.5);
+        LOD_DEPTH.put(StereoMetrics.Marker.BLUE, 89.5);
+        LOD_DEPTH.put(StereoMetrics.Marker.YELLOW, 109.5);
+        LOD_DEPTH.put(StereoMetrics.Marker.SHEEP, 20.55);
+        LOD_DEPTH.put(StereoMetrics.Marker.PARTICLE, 17.0);
+    }
+    private static final float LOD_PARALLEL_IPD = 1.5f;
+    private static final int LOD_RENDER_DISTANCE = 3;
+    private static final boolean DH = Loader.isModLoaded("distanthorizons");
+
     /** shader: options file text to load the test pack with before this step, "-" to turn shaders off. */
     private static final class Step {
         final String name; final StereoMode mode; final float ipd, conv; final boolean swap, resize; final String shader;
+        boolean lod;   // LOD scene (particle position)
+        int settle;    // ticks before the shot, 0 = default
+        Runnable before; // client-thread setup
         boolean hand, noHand; // hand shots: GUI shown (the shader hand pass skips the hand with hideGUI); noHand = player invisible
         Step(String name, StereoMode mode, float ipd, float conv, boolean swap, boolean resize) {
             this(name, mode, ipd, conv, swap, resize, null);
@@ -116,8 +137,69 @@ public final class StereoSelfTest {
                 addHandSteps(l, pass[0] + "_");
             }
         }
+        if (DH) addLodSteps(l);
+        else StereoChecks.LOG.info("[stereo-test] Distant Horizons: SKIPPED (not loaded)");
         return l.toArray(new Step[0]);
     }
+
+    private static Step lodStep(java.util.List<Step> l, String name, StereoMode mode, float ipd, float conv, boolean swap, String shader, int settle, Runnable before) {
+        Step s = new Step(name, mode, ipd, conv, swap, false, shader);
+        s.lod = true;
+        s.settle = settle;
+        s.before = before;
+        l.add(s);
+        return s;
+    }
+
+    /**
+     * Distant Horizons: visit the far pillars (LOD ingest), return, view them
+     * with a vanilla render distance too short to reach them, with a control
+     * shot (DH rendering off) proving they are DH's; repeated with shaders.
+     */
+    private static void addLodSteps(java.util.List<Step> l) {
+        lodStep(l, "dh_visit", StereoMode.OFF, IPD, CONV, false, SHADERS ? "-" : null, 300, () -> teleport(-79.5));
+        lodStep(l, "dh_control_rendering_off", StereoMode.OFF, IPD, CONV, false, null, 300, () -> {
+            teleport(0.5);
+            Minecraft.getMinecraft().gameSettings.renderDistanceChunks = LOD_RENDER_DISTANCE;
+            dhRendering(false);
+        });
+        lodStep(l, "dh_mono", StereoMode.OFF, IPD, CONV, false, null, 300, () -> dhRendering(true));
+        lodStep(l, "dh_half_conv4", StereoMode.SBS_HALF, IPD, CONV, false, null, 60, null);
+        lodStep(l, "dh_half_conv4_swap", StereoMode.SBS_HALF, IPD, CONV, true, null, 0, null);
+        lodStep(l, "dh_half_parallel", StereoMode.SBS_HALF, LOD_PARALLEL_IPD, 0f, false, null, 0, null);
+        lodStep(l, "dh_full_conv4", StereoMode.SBS_FULL, IPD, CONV, false, null, 0, null);
+        lodStep(l, "dh_half_ipd0", StereoMode.SBS_HALF, 0.0005f, 0f, false, null, 0, null);
+        if (SHADERS) {
+            for (String[] pass : new String[][] {{"dh_shaders", "TAA_MODE=1\n"}, {"dh_shaders_noTAA", "TAA_MODE=0\n"}}) {
+                lodStep(l, pass[0] + "_mono", StereoMode.OFF, IPD, CONV, false, pass[1], 400, null);
+                lodStep(l, pass[0] + "_half_conv4", StereoMode.SBS_HALF, IPD, CONV, false, null, 100, null);
+                lodStep(l, pass[0] + "_half_parallel", StereoMode.SBS_HALF, LOD_PARALLEL_IPD, 0f, false, null, 40, null);
+                lodStep(l, pass[0] + "_half_ipd0", StereoMode.SBS_HALF, 0.0005f, 0f, false, null, 40, null);
+            }
+        }
+    }
+
+    private void checkLod(StereoChecks c) {
+        c.lodControl(shots.get("dh_control_rendering_off"), "Distant Horizons");
+        c.presence(shots.get("dh_half_conv4"), shots.get("dh_half_conv4_swap"), shots.get("dh_half_parallel"), shots.get("dh_full_conv4"));
+        c.swapMirrors(shots.get("dh_half_conv4"), shots.get("dh_half_conv4_swap"));
+        for (String p : SHADERS ? new String[] {"dh", "dh_shaders", "dh_shaders_noTAA"} : new String[] {"dh"}) {
+            c.presence(shots.get(p + "_half_conv4"), shots.get(p + "_half_parallel"));
+            c.parallel(shots.get(p + "_half_parallel"));
+            c.depthScaling(shots.get(p + "_half_parallel"), LOD_DEPTH);
+            c.convergenceConsistent(shots.get(p + "_half_conv4"), shots.get(p + "_half_parallel"), LOD_PARALLEL_IPD);
+            c.eyesIdentical(shots.get(p + "_half_ipd0"));
+        }
+    }
+
+    private static void dhRendering(boolean on) {
+        com.seibel.distanthorizons.api.DhApi.Delayed.configs.graphics().renderingEnabled().setValue(on);
+    }
+
+    /** To x 0.5 / z, facing -Z; runs on the server thread. */
+    private static void teleport(double z) { teleportZ = z; }
+
+    private static volatile Double teleportZ;
 
     private enum Phase { BOOT, CREATING, SCENE, SETTLE, STEP, POPUP, EXITING, DONE }
 
@@ -138,8 +220,16 @@ public final class StereoSelfTest {
     /** World edits must happen on the integrated server thread. */
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent e) {
-        if (e.phase != TickEvent.Phase.END || !sceneRequested || sceneBuilt) return;
+        if (e.phase != TickEvent.Phase.END) return;
         MinecraftServer server = MinecraftServer.getServer();
+        Double z = teleportZ;
+        if (z != null) {
+            teleportZ = null;
+            for (Object o : server.getConfigurationManager().playerEntityList) {
+                ((EntityPlayerMP) o).playerNetServerHandler.setPlayerLocation(0.5, Y, z, 180f, 0f);
+            }
+        }
+        if (!sceneRequested || sceneBuilt) return;
         WorldServer w = server.worldServerForDimension(0);
         w.setWorldTime(6000);
         w.getGameRules().setOrCreateGameRule("doDaylightCycle", "false");
@@ -149,23 +239,36 @@ public final class StereoSelfTest {
         column(w, -2, 6, 5, 14);   // red, near
         column(w, 0, 12, 6, 11);   // blue, mid
         column(w, 5, 30, 9, 4);    // yellow, far
+        if (DH) {
+            for (int dx = 0; dx < 6; dx++) {
+                column(w, -12 + dx, -70, 10, 14);
+                column(w, -2 + dx, -90, 10, 11);
+                column(w, 8 + dx, -110, 10, 4);
+            }
+        }
         // World-gen animals can wander next to the markers.
         for (Object o : new java.util.ArrayList<Object>(w.loadedEntityList)) {
             if (o instanceof net.minecraft.entity.EntityLiving) ((net.minecraft.entity.Entity) o).setDead();
         }
+        sheep(w, 2.5, 8.5);
+        if (DH) sheep(w, -4.5, -20.5);
+        for (Object o : server.getConfigurationManager().playerEntityList) {
+            ((EntityPlayerMP) o).playerNetServerHandler.setPlayerLocation(0.5, Y, 0.5, 0f, 10f);
+        }
+        sceneBuilt = true;
+    }
+
+    private static void sheep(WorldServer w, double x, double z) {
+        w.theChunkProviderServer.loadChunk((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4); // else the spawn is dropped
         EntitySheep sheep = new EntitySheep(w);
         sheep.setFleeceColor(2); // magenta
-        sheep.setLocationAndAngles(2.5, Y, 8.5, 90f, 0f);
+        sheep.setLocationAndAngles(x, Y, z, 90f, 0f);
         sheep.addPotionEffect(new PotionEffect(Potion.moveSlowdown.id, 1_000_000, 10));
         // 1.7.10 has no NoAI tag: drop the AI tasks so it neither turns, grazes
         // nor drifts in front of the yellow pillar between shots.
         sheep.tasks.taskEntries.clear();
         sheep.targetTasks.taskEntries.clear();
         w.spawnEntityInWorld(sheep);
-        for (Object o : server.getConfigurationManager().playerEntityList) {
-            ((EntityPlayerMP) o).playerNetServerHandler.setPlayerLocation(0.5, Y, 0.5, 0f, 10f);
-        }
-        sceneBuilt = true;
     }
 
     private static void column(WorldServer w, int x, int z, int height, int woolMeta) {
@@ -178,7 +281,7 @@ public final class StereoSelfTest {
     public void onClientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END || phase == Phase.DONE) return;
         Minecraft mc = Minecraft.getMinecraft();
-        if (++totalTicks > 20 * 300 && phase != Phase.EXITING) finish(mc, "timed out in phase " + phase);
+        if (++totalTicks > 20 * 600 && phase != Phase.EXITING) finish(mc, "timed out in phase " + phase);
         if (wait > 0) { wait--; return; }
         try {
             switch (phase) {
@@ -225,7 +328,7 @@ public final class StereoSelfTest {
                     // First stereo activation re-sizes the Iris targets; allow
                     // a full chunk/render settle like the other harnesses. A
                     // shader pack load compiles every program first.
-                    wait = STEPS[step].shader != null ? 300 : step == 1 ? 60 : (STEPS[step].resize ? 40 : 20);
+                    wait = STEPS[step].settle > 0 ? STEPS[step].settle : STEPS[step].shader != null ? 300 : step == 1 ? 60 : (STEPS[step].resize ? 40 : 20);
                     break;
                 case POPUP:
                     popupShot = capture(mc, "half_popup");
@@ -234,6 +337,9 @@ public final class StereoSelfTest {
                     break;
                 case EXITING:
                     phase = Phase.DONE;
+                    // Leaving the world with DH loaded can hang the shutdown;
+                    // the verdict is already in the result file.
+                    if (DH) FMLCommonHandler.instance().exitJava(0, true);
                     mc.shutdown();
                     break;
                 default:
@@ -254,11 +360,14 @@ public final class StereoSelfTest {
         StereoConfig.stereoSwapEyes = s.swap;
         if (s.resize) Display.setDisplayMode(new DisplayMode(1000, 560));
         if (s.shader != null) setShaders(mc, s.shader);
+        if (s.before != null) s.before.run();
         // Particle marker, re-spawned for each shot (the capture follows the
         // wait). Left of the sheep, unlike the Fabric scene's x -3: in the
         // 1.7.10 view that spot shares rows with the near red pillar's edge,
         // whose disparity leaks into the particle's correlation patch.
-        mc.effectRenderer.addEffect(new MarkerFX(mc.theWorld, 9.0, Y + 2.5, 20.0));
+        mc.effectRenderer.addEffect(s.lod
+            ? new MarkerFX(mc.theWorld, 4.0, Y + 3, -16.5)
+            : new MarkerFX(mc.theWorld, 9.0, Y + 2.5, 20.0));
     }
 
     /** Loads the test pack with {@code options} (its .txt), or turns shaders off for "-". */
@@ -281,7 +390,7 @@ public final class StereoSelfTest {
 
     /**
      * Particle marker: a motionless cyan-wool digging particle (normal
-     * EffectRenderer path), 1 block across, never fading for 20 s. 1.7.10 has
+     * EffectRenderer path), 1 block across, never fading for 25 s. 1.7.10 has
      * no static particle type like later versions' block_marker.
      */
     private static final class MarkerFX extends net.minecraft.client.particle.EntityDiggingFX {
@@ -290,7 +399,7 @@ public final class StereoSelfTest {
             motionX = motionY = motionZ = 0;
             particleGravity = 0;
             particleScale = 5f;
-            particleMaxAge = 400;
+            particleMaxAge = 500;
             particleRed = particleGreen = particleBlue = 1f;
         }
 
@@ -333,6 +442,7 @@ public final class StereoSelfTest {
         } else {
             StereoChecks.LOG.info("[stereo-test] shaders: SKIPPED (no -Dstereoscopic.test.shaderpack)");
         }
+        if (DH) checkLod(c);
         finish(mc, c.failures.isEmpty() ? null : String.join("\n  ", c.failures));
     }
 

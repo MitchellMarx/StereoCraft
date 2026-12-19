@@ -51,8 +51,9 @@ final class StereoMetrics {
 
     private static boolean matches(Marker m, int r, int g, int b) {
         return switch (m) {
-            // Ratio test: distant red wool under shader haze is ~(195,60,60).
-            case RED -> r > 100 && g < 0.45 * r && b < 0.45 * r;
+            // Ratio test: distant red wool under shader haze is ~(195,60,60),
+            // ~(122,66,86) at LOD range; magenta wool has b close to r.
+            case RED -> r > 100 && g < 0.6 * r && b < 0.75 * r;
             // Ratio test: lit by shaders blue wool reaches ~(75,85,180); sky
             // and the cyan particle have g close to b.
             case BLUE -> b > 90 && r < 0.55 * b && g < 0.6 * b;
