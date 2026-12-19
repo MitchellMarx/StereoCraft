@@ -121,8 +121,22 @@ final class StereoChecks {
         }
     }
 
+    /** No LOD-scene pillar may be visible when the LOD renderer is off (proves the pass measures it). */
+    void lodControl(Shot off, String mod) {
+        for (Marker m : new Marker[] {Marker.RED, Marker.BLUE, Marker.YELLOW}) {
+            if (off.whole().get(m) != null) fail(off.name() + ": " + m + " visible with " + mod + " rendering off — the pass would not measure " + mod);
+        }
+        for (Marker m : new Marker[] {Marker.SHEEP, Marker.PARTICLE}) {
+            if (off.whole().get(m) == null) fail(off.name() + ": vanilla " + m + " missing");
+        }
+    }
+
     /** d_conv = k * d_parallel + C with the same C for terrain and entities. */
     void convergenceConsistent(Shot conv, Shot par) {
+        convergenceConsistent(conv, par, parallelIpd);
+    }
+
+    void convergenceConsistent(Shot conv, Shot par, float parallelIpd) {
         double k = ipd / parallelIpd;
         double min = Double.MAX_VALUE, max = -Double.MAX_VALUE;
         StringBuilder sb = new StringBuilder();

@@ -137,6 +137,18 @@ public class StereoState {
         return base;
     }
 
+    // World-space vector from the current eye to the mono camera, captured with the world
+    // pass's view matrix. Replaced as a whole: DH may read it from its own threads.
+    private volatile float[] eyeToMono = new float[3];
+
+    /** {@code rightX/Y/Z} is the camera's right vector in world space. */
+    public void captureEyeToMono(float rightX, float rightY, float rightZ) {
+        final float dx = getEyeOffset();
+        eyeToMono = new float[] { dx * rightX, dx * rightY, dx * rightZ };
+    }
+
+    public float getEyeToMono(int axis) { return eyeToMono[axis]; }
+
     /** Hand-specific offset, currently not applied (HandRenderer uses getEyeOffset instead for viewer comfort). */
     public float getHandEyeOffset() {
         if (!isActive()) return 0f;

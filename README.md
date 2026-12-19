@@ -38,7 +38,7 @@ Persistent settings live at `config/stereoscopic.cfg` (standard Forge config for
 ## Compatibility
 
 - **Iris shaderpacks**: BSL, Complementary Reimagined, Complementary Unbound (all tested). Per-eye colortex banking keeps each eye's temporal slots (PBR reflection cache, TAA history, screen-space colored blocklight) separate so eyes don't cross-contaminate. DH-projection shear restoration keeps Distant Horizons terrain aligned with regular chunks under shaders.
-- **Distant Horizons**: works under shaders (Iris's DH path is shear-corrected per eye) and without shaders.
+- **Distant Horizons**: works under shaders (Iris's DH path is shear-corrected per eye) and without shaders. Tested with alpha19. Distant Horizons 3.4 requires Angelica 2.2.40+, so it won't run on Angelica 2.1.
 - **Xaero's minimap**: minimap renders once per frame (gated by frame counter), not twice — won't double-draw under our two-pass renderWorld.
 - **ChromaticTooltips**: tooltip overlay positions per eye.
 - **HUDCaching** (Angelica feature): HUD caches at full resolution once per frame, then blit-duplicates per eye.
